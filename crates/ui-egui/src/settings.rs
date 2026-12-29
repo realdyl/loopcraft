@@ -1544,7 +1544,7 @@ fn set_shortcut(app: &mut LoopcraftApp, command: &CommandRef, keys: Option<Strin
 fn general_page(app: &mut LoopcraftApp, ui: &mut Ui, current: &Value) {
     // The last follows the system's text size (after the sizes, so that each keeps its row key).
     let system = system_text_scale(ui.ctx()).map_or(1.0, |scale| f64::from(scale).clamp(0.5, 2.5));
-    let scales: Vec<(String, Value)> = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
+    let scales: Vec<(String, Value)> = loopcraft_engine::prefs::UI_SCALES
         .iter()
         .map(|s| (format!("{:.0}%", s * 100.0), json!(s)))
         .chain(std::iter::once((format!("Follow system ({:.0}%)", system * 100.0), Value::Null)))

@@ -88,6 +88,9 @@ pub const COMMANDS: &[Command] = &[
         set(s, &json!({"theme": theme}))?;
         Ok(json!({"theme": theme}))
     }),
+    no_history(cmd("options.zoomIn", "Bigger interface", "View/Bigger interface", "Ctrl+Equals", "", |s, _| zoom_step(s, 1))),
+    no_history(cmd("options.zoomOut", "Smaller interface", "View/Smaller interface", "Ctrl+Minus", "", |s, _| zoom_step(s, -1))),
+    no_history(cmd("options.zoomReset", "Follow-system interface size", "View/Follow-system interface size", "Ctrl+0", "", zoom_reset)),
 ];
 
 /// What the preferences file says of its own shape. Before 2 there was another default theme:
@@ -276,6 +279,10 @@ impl Default for Prefs {
         }
     }
 }
+
+/// The interface scale steps: what Settings ▸ General lists and what the View ▸ size commands step
+/// through. Null (follow the system's text scale) sits outside this ladder.
+pub const UI_SCALES: [f64; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
 /// Most projects File ▸ Recent remembers, and the longest path it keeps.
 pub const MAX_RECENT: usize = 10;
@@ -902,6 +909,26 @@ pub(crate) fn remember(s: &mut Session, path: &str) {
 /// The projects last opened or saved, newest first.
 pub fn recent_projects() -> Vec<String> {
     with(|prefs| prefs.recent_projects.clone())
+}
+
+/// One step up (1) or down (-1) the interface-scale ladder, from the stored scale (following the
+/// system counts as 1.0 here; the engine cannot read the system's text scale).
+fn zoom_step(s: &mut Session, step: isize) -> Result<Value> {
+    let current = s.prefs().ui_scale.unwrap_or(1.0);
+    let last = UI_SCALES.len() - 1;
+    let next = match UI_SCALES.iter().position(|scale| (*scale - current).abs() < f64::EPSILON) {
+        Some(at) => UI_SCALES[(at as isize + step).clamp(0, last as isize) as usize],
+        None if step > 0 => UI_SCALES.iter().copied().find(|scale| *scale > current).unwrap_or(UI_SCALES[last]),
+        None => UI_SCALES.iter().copied().rev().find(|scale| *scale < current).unwrap_or(UI_SCALES[0]),
+    };
+    set(s, &json!({ "ui_scale": next }))?;
+    Ok(json!({ "ui_scale": s.prefs().ui_scale }))
+}
+
+/// Back to following the system's text scale.
+fn zoom_reset(s: &mut Session, _: &Value) -> Result<Value> {
+    set(s, &json!({ "ui_scale": Value::Null }))?;
+    Ok(json!({ "ui_scale": s.prefs().ui_scale }))
 }
 
 /// The project the app starts on when it is given none: the last one opened or saved, for a user
@@ -1834,6 +1861,35 @@ pub(crate) mod tests {
         s.execute("file.revert", &json!({})).unwrap();
         assert_eq!(s.with_renderer(|r| r.metronome_track), Some(1));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn zoom_steps_follow_the_ladder_and_clamp_at_its_ends() {
+        let mut s = Session::default();
+        s.execute("options.reset", &json!({})).unwrap();
+        let scale = |s: &mut Session| s.execute("options.get", &json!(null)).unwrap()["ui_scale"].as_f64();
+        assert_eq!(scale(&mut s), None, "a fresh session follows the system");
+        // From the system default the ladder walks 1.0's neighbours.
+        s.execute("options.zoomIn", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(1.1));
+        s.execute("options.zoomOut", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(1.0));
+        s.execute("options.zoomOut", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(0.9));
+        // The ladder's ends hold the step in range instead of leaving the ladder.
+        s.execute("options.set", &json!({"ui_scale": 2.0})).unwrap();
+        s.execute("options.zoomIn", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(2.0));
+        s.execute("options.set", &json!({"ui_scale": 0.75})).unwrap();
+        s.execute("options.zoomOut", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(0.75));
+        // Between the steps (an old preference), the step outward is the near one.
+        s.execute("options.set", &json!({"ui_scale": 1.05})).unwrap();
+        s.execute("options.zoomIn", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), Some(1.1));
+        // Reset goes back to following the system.
+        s.execute("options.zoomReset", &json!(null)).unwrap();
+        assert_eq!(scale(&mut s), None);
     }
 
     #[test]
